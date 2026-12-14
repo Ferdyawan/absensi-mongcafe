@@ -1,17 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Camera, CheckCircle2, ClipboardList, Download, Eye, Loader2,
+  Camera, CheckCircle2, ClipboardList, Download, Eye, KeyRound, Loader2,
   LogIn, LogOut, Plus, RefreshCw, ShieldCheck, Trash2, UserCheck, Users, X
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { supabase } from './supabaseClient';
 
-const OWNER_PIN = '1234'; // PIN akses Owner
-
 export default function App() {
   const [activeTab, setActiveTab] = useState('absen'); // 'absen' | 'owner'
   const [isOwnerUnlocked, setIsOwnerUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
+  const [ownerPin, setOwnerPin] = useState('1234'); // Akan otomatis sinkron dari Supabase
 
   const [employees, setEmployees] = useState([]);
   const [attendanceLogs, setAttendanceLogs] = useState([]);
@@ -19,13 +18,15 @@ export default function App() {
 
   const fetchAllData = async () => {
     setLoadingData(true);
-    const [empRes, attRes] = await Promise.all([
+    const [empRes, attRes, pinRes] = await Promise.all([
       supabase.from('employees').select('*').order('nama', { ascending: true }),
       supabase.from('attendance').select('*').order('created_at', { ascending: false }),
+      supabase.from('app_settings').select('value').eq('key', 'owner_pin').single(),
     ]);
 
     if (empRes.data) setEmployees(empRes.data);
     if (attRes.data) setAttendanceLogs(attRes.data);
+    if (pinRes.data?.value) setOwnerPin(pinRes.data.value);
     setLoadingData(false);
   };
 
@@ -35,7 +36,7 @@ export default function App() {
 
   const handleUnlockOwner = (e) => {
     e.preventDefault();
-    if (pinInput === OWNER_PIN) {
+    if (pinInput === ownerPin) {
       setIsOwnerUnlocked(true);
       setPinInput('');
       fetchAllData();
@@ -100,6 +101,7 @@ export default function App() {
             <form onSubmit={handleUnlockOwner} className="space-y-3">
               <input
                 type="password"
+                inputMode="numeric"
                 maxLength={6}
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
@@ -119,6 +121,8 @@ export default function App() {
             employees={employees}
             logs={attendanceLogs}
             loadingData={loadingData}
+            currentPin={ownerPin}
+            onPinUpdated={(newPin) => setOwnerPin(newPin)}
             onRefresh={fetchAllData}
             onLogout={() => setIsOwnerUnlocked(false)}
           />
@@ -486,9 +490,17 @@ function HalamanAbsensi({ employees, loadingData, onUploadSuccess }) {
 }
 
 /* ============================================================================
-   KOMPONEN 2: DASHBOARD OWNER (EXPORT EXCEL .XLSX RAPI + KELOLA KARYAWAN)
+   KOMPONEN 2: DASHBOARD OWNER (EXPORT EXCEL .XLSX + KELOLA STAF + UBAH PIN)
 ============================================================================ */
-function DashboardOwner({ employees, logs, loadingData, onRefresh, onLogout }) {
+function DashboardOwner({
+  employees,
+  logs,
+  loadingData,
+  currentPin,
+  onPinUpdated,
+  onRefresh,
+  onLogout,
+}) {
   const [filterDivisi, setFilterDivisi] = useState('Semua');
   const [filterTanggal, setFilterTanggal] = useState('');
   const [previewPhoto, setPreviewPhoto] = useState(null);
@@ -497,7 +509,12 @@ function DashboardOwner({ employees, logs, loadingData, onRefresh, onLogout }) {
   const [newDivisi, setNewDivisi] = useState('Barista');
   const [showManageStaff, setShowManageStaff] = useState(false);
 
-  // Urutkan otomatis: 1. Divisi (Barista -> Kitchen), 2. Nama (A-Z), 3. Waktu terbaru
+  // State Ubah PIN Owner
+  const [showChangePin, setShowChangePin] = useState(false);
+  const [oldPinInput, setOldPinInput] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+
   const sortedAndFilteredLogs = logs
     .filter((log) => (filterDivisi === 'Semua' ? true : log.divisi === filterDivisi))
     .filter((log) => (filterTanggal ? log.tanggal === filterTanggal : true))
@@ -534,7 +551,34 @@ function DashboardOwner({ employees, logs, loadingData, onRefresh, onLogout }) {
     }
   };
 
-  // Export File Excel Asli (.xlsx) dengan Kolom Rapi & Auto-Fit
+  const handleSaveNewPin = async (e) => {
+    e.preventDefault();
+    if (oldPinInput !== currentPin) {
+      alert('PIN lama tidak sesuai!');
+      return;
+    }
+    if (newPinInput.length < 4) {
+      alert('PIN baru minimal 4 digit angka!');
+      return;
+    }
+
+    setSavingPin(true);
+    const { error } = await supabase
+      .from('app_settings')
+      .upsert({ key: 'owner_pin', value: newPinInput });
+
+    setSavingPin(false);
+    if (error) {
+      alert('Gagal menyimpan PIN baru: ' + error.message);
+    } else {
+      onPinUpdated(newPinInput);
+      setOldPinInput('');
+      setNewPinInput('');
+      setShowChangePin(false);
+      alert('PIN Owner berhasil diperbarui!');
+    }
+  };
+
   const exportToExcel = () => {
     if (sortedAndFilteredLogs.length === 0) {
       alert('Tidak ada data untuk di-export.');
@@ -560,16 +604,14 @@ function DashboardOwner({ employees, logs, loadingData, onRefresh, onLogout }) {
 
     const worksheet = XLSX.utils.aoa_to_sheet(worksheetData);
 
-    // Atur lebar masing-masing kolom agar tidak terpotong
     worksheet['!cols'] = [
-      { wch: 5 },  // No
-      { wch: 12 }, // Divisi
-      { wch: 26 }, // Nama Karyawan
-      { wch: 14 }, // Keterangan
-      { wch: 34 }, // Waktu Absen
+      { wch: 5 },
+      { wch: 12 },
+      { wch: 26 },
+      { wch: 14 },
+      { wch: 34 },
     ];
 
-    // Gabungkan sel judul laporan (Baris 1 & Baris 2)
     worksheet['!merges'] = [
       { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } },
       { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } },
@@ -598,11 +640,24 @@ function DashboardOwner({ employees, logs, loadingData, onRefresh, onLogout }) {
             Refresh
           </button>
           <button
-            onClick={() => setShowManageStaff(!showManageStaff)}
+            onClick={() => {
+              setShowManageStaff(!showManageStaff);
+              setShowChangePin(false);
+            }}
             className="px-3 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold flex items-center gap-1.5"
           >
             <Users className="w-4 h-4" />
             {showManageStaff ? 'Tutup Staf' : 'Kelola Karyawan'}
+          </button>
+          <button
+            onClick={() => {
+              setShowChangePin(!showChangePin);
+              setShowManageStaff(false);
+            }}
+            className="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+          >
+            <KeyRound className="w-4 h-4" />
+            Ubah PIN
           </button>
           <button
             onClick={exportToExcel}
@@ -620,6 +675,58 @@ function DashboardOwner({ employees, logs, loadingData, onRefresh, onLogout }) {
         </div>
       </div>
 
+      {/* Panel Ubah PIN Owner */}
+      {showChangePin && (
+        <div className="bg-white p-5 rounded-2xl shadow-sm border border-amber-300 space-y-3 max-w-md">
+          <h3 className="font-bold text-sm text-stone-800 flex items-center gap-1.5">
+            <KeyRound className="w-4 h-4 text-amber-600" /> Ganti PIN Akses Owner
+          </h3>
+          <form onSubmit={handleSaveNewPin} className="space-y-3">
+            <div>
+              <label className="block text-xs text-stone-500 mb-1">PIN Lama</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Masukkan PIN saat ini"
+                value={oldPinInput}
+                onChange={(e) => setOldPinInput(e.target.value)}
+                className="w-full px-3 py-2 border border-stone-300 rounded-xl text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-stone-500 mb-1">PIN Baru (4–6 digit)</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Masukkan PIN baru"
+                value={newPinInput}
+                onChange={(e) => setNewPinInput(e.target.value)}
+                className="w-full px-3 py-2 border border-stone-300 rounded-xl text-sm"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={savingPin}
+                className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold"
+              >
+                {savingPin ? 'Menyimpan...' : 'Simpan PIN Baru'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowChangePin(false)}
+                className="px-4 py-2 bg-stone-100 text-stone-700 rounded-xl text-xs font-semibold"
+              >
+                Batal
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Panel Kelola Karyawan */}
       {showManageStaff && (
         <div className="bg-white p-5 rounded-2xl shadow-sm border border-amber-200 space-y-4">
           <h3 className="font-bold text-sm text-stone-800">Tambah / Hapus Karyawan (Tersimpan Online)</h3>
