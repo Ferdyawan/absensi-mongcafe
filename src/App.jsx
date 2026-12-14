@@ -6,11 +6,13 @@ import {
 import * as XLSX from 'xlsx';
 import { supabase } from './supabaseClient';
 
+const DIVISI_LIST = ['Barista', 'Kitchen', 'Waiters'];
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('absen'); // 'absen' | 'owner'
   const [isOwnerUnlocked, setIsOwnerUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
-  const [ownerPin, setOwnerPin] = useState('1234'); // Akan otomatis sinkron dari Supabase
+  const [ownerPin, setOwnerPin] = useState('1234');
 
   const [employees, setEmployees] = useState([]);
   const [attendanceLogs, setAttendanceLogs] = useState([]);
@@ -56,7 +58,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-bold text-base leading-tight">Absensi Mongcafe</h1>
-              <p className="text-[11px] text-stone-400">Barista & Kitchen Operational</p>
+              <p className="text-[11px] text-stone-400">Barista, Kitchen & Waiters</p>
             </div>
           </div>
 
@@ -206,6 +208,12 @@ function HalamanAbsensi({ employees, loadingData, onUploadSuccess }) {
     setCameraActive(false);
   };
 
+  const getDivisiColor = (divisi) => {
+    if (divisi === 'Barista') return '#D97706'; // Amber
+    if (divisi === 'Kitchen') return '#059669'; // Emerald
+    return '#0284C7'; // Sky Blue untuk Waiters
+  };
+
   const takeSelfie = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -244,7 +252,7 @@ function HalamanAbsensi({ employees, loadingData, onUploadSuccess }) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
     ctx.fillRect(0, canvas.height - barHeight, canvas.width, barHeight);
 
-    ctx.fillStyle = emp?.divisi === 'Barista' ? '#D97706' : '#059669';
+    ctx.fillStyle = getDivisiColor(emp?.divisi);
     ctx.fillRect(0, canvas.height - barHeight, 10, barHeight);
 
     ctx.fillStyle = '#FFFFFF';
@@ -334,8 +342,8 @@ function HalamanAbsensi({ employees, loadingData, onUploadSuccess }) {
           <label className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-1.5">
             1. Pilih Divisi
           </label>
-          <div className="grid grid-cols-2 gap-2">
-            {['Barista', 'Kitchen'].map((div) => (
+          <div className="grid grid-cols-3 gap-2">
+            {DIVISI_LIST.map((div) => (
               <button
                 key={div}
                 type="button"
@@ -509,12 +517,12 @@ function DashboardOwner({
   const [newDivisi, setNewDivisi] = useState('Barista');
   const [showManageStaff, setShowManageStaff] = useState(false);
 
-  // State Ubah PIN Owner
   const [showChangePin, setShowChangePin] = useState(false);
   const [oldPinInput, setOldPinInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [savingPin, setSavingPin] = useState(false);
 
+  // Urutkan otomatis: 1. Divisi (Barista -> Kitchen -> Waiters), 2. Nama (A-Z), 3. Waktu terbaru
   const sortedAndFilteredLogs = logs
     .filter((log) => (filterDivisi === 'Semua' ? true : log.divisi === filterDivisi))
     .filter((log) => (filterTanggal ? log.tanggal === filterTanggal : true))
@@ -624,12 +632,18 @@ function DashboardOwner({
     XLSX.writeFile(workbook, fileName);
   };
 
+  const getBadgeStyle = (divisi) => {
+    if (divisi === 'Barista') return 'bg-amber-100 text-amber-800';
+    if (divisi === 'Kitchen') return 'bg-emerald-100 text-emerald-800';
+    return 'bg-sky-100 text-sky-800';
+  };
+
   return (
     <div className="space-y-6">
       <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-200 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-bold text-lg text-stone-900">Rekap Absensi Online</h2>
-          <p className="text-xs text-stone-500">Terurut berdasarkan Divisi (Barista & Kitchen) lalu Nama</p>
+          <p className="text-xs text-stone-500">Terurut berdasarkan Divisi (Barista, Kitchen, Waiters) lalu Nama</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -743,8 +757,11 @@ function DashboardOwner({
               onChange={(e) => setNewDivisi(e.target.value)}
               className="px-3 py-2 border border-stone-300 rounded-xl text-sm bg-white"
             >
-              <option value="Barista">Barista</option>
-              <option value="Kitchen">Kitchen</option>
+              {DIVISI_LIST.map((div) => (
+                <option key={div} value={div}>
+                  {div}
+                </option>
+              ))}
             </select>
             <button
               type="submit"
@@ -754,8 +771,8 @@ function DashboardOwner({
             </button>
           </form>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
-            {['Barista', 'Kitchen'].map((div) => (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+            {DIVISI_LIST.map((div) => (
               <div key={div} className="bg-stone-50 p-3 rounded-xl border border-stone-200">
                 <p className="text-xs font-bold uppercase text-stone-500 mb-2">Divisi {div}</p>
                 <ul className="space-y-1.5">
@@ -786,7 +803,7 @@ function DashboardOwner({
       {/* Filter Data */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex bg-white p-1 rounded-xl border border-stone-200 text-xs font-semibold">
-          {['Semua', 'Barista', 'Kitchen'].map((div) => (
+          {['Semua', ...DIVISI_LIST].map((div) => (
             <button
               key={div}
               onClick={() => setFilterDivisi(div)}
@@ -846,11 +863,9 @@ function DashboardOwner({
                   <tr key={log.id} className="hover:bg-stone-50">
                     <td className="py-3 px-4">
                       <span
-                        className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                          log.divisi === 'Barista'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
+                        className={`px-2.5 py-1 rounded-full text-xs font-bold ${getBadgeStyle(
+                          log.divisi
+                        )}`}
                       >
                         {log.divisi}
                       </span>
